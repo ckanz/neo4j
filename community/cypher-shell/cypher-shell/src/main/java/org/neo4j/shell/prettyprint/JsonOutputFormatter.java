@@ -21,6 +21,10 @@ package org.neo4j.shell.prettyprint;
 
 import static org.neo4j.shell.prettyprint.OutputFormatter.Capabilities.RESULT;
 
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.Iterator;
@@ -39,334 +43,251 @@ import org.neo4j.shell.state.BoltResult;
 
 public class JsonOutputFormatter implements OutputFormatter {
 
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET);
+
     @Override
     public int formatAndCount(BoltResult result, LinePrinter output) {
-        Iterator<Record> records = result.iterate();
-        int numberOfRows = 0;
-        while (records.hasNext()) {
-            output.printOut(formatRecord(records.next()));
-            numberOfRows++;
+        StringWriter sw = new StringWriter();
+        int numberOfRows;
+        try (JsonGenerator gen = MAPPER.createGenerator(sw).useDefaultPrettyPrinter()) {
+            gen.writeStartObject();
+
+            List<String> keys = result.getKeys();
+            gen.writeArrayFieldStart("columns");
+            for (String key : keys) {
+                gen.writeString(key);
+            }
+            gen.writeEndArray();
+
+            gen.writeArrayFieldStart("rows");
+            Iterator<Record> records = result.iterate();
+            numberOfRows = 0;
+            while (records.hasNext()) {
+                Record record = records.next();
+                gen.writeStartObject();
+                List<Value> values = record.values();
+                for (int i = 0; i < keys.size(); i++) {
+                    gen.writeFieldName(keys.get(i));
+                    writeValue(gen, values.get(i));
+                }
+                gen.writeEndObject();
+                numberOfRows++;
+            }
+            gen.writeEndArray();
+
+            gen.writeBooleanField("truncated", false);
+            gen.writeNumberField("arrays_truncated", 0);
+
+            gen.writeEndObject();
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+
+        String json = sw.toString();
+        if (!json.isEmpty()) {
+            output.printOut(json);
         }
         return numberOfRows;
     }
 
-    private String formatRecord(Record record) {
-        List<String> keys = record.keys();
-        List<Value> values = record.values();
-        StringBuilder sb = new StringBuilder("{");
-        for (int i = 0; i < keys.size(); i++) {
-            if (i > 0) {
-                sb.append(",");
-            }
-            sb.append(jsonEscape(keys.get(i)));
-            sb.append(":");
-            sb.append(formatValue(values.get(i)));
-        }
-        sb.append("}");
-        return sb.toString();
-    }
-
-    @Override
-    public String formatValue(Value value) {
+    private static void writeValue(JsonGenerator gen, Value value) throws IOException {
         if (value == null || value.isNull()) {
-            return "null";
+            gen.writeNull();
+            return;
         }
         TypeRepresentation type = (TypeRepresentation) value.type();
         switch (type.constructor()) {
-            case LIST:
-                return formatList(value.asList(this::formatValue));
-            case MAP:
-                return formatMap(value.asMap(this::formatValue));
-            case NODE:
-                return formatNode(value.asNode());
-            case RELATIONSHIP:
-                return formatRelationship(value.asRelationship());
-            case PATH:
-                return formatPath(value.asPath());
-            case POINT:
-                return formatPoint(value.asPoint());
-            case DURATION:
-                return jsonEscape(value.toString());
-            case BOOLEAN:
-                return Boolean.toString(value.asBoolean());
-            case INTEGER:
-            case NUMBER:
-                return Long.toString(value.asLong());
-            case FLOAT:
+            case NODE -> writeNode(gen, value.asNode());
+            case RELATIONSHIP -> writeRelationship(gen, value.asRelationship());
+            case PATH -> writePath(gen, value.asPath());
+            case POINT -> writePoint(gen, value.asPoint());
+            case LIST -> gen.writeObject(value.asList(JsonOutputFormatter::valueToObject));
+            case MAP -> gen.writeObject(value.asMap(JsonOutputFormatter::valueToObject));
+            case BOOLEAN -> gen.writeBoolean(value.asBoolean());
+            case INTEGER, NUMBER -> gen.writeNumber(value.asLong());
+            case FLOAT -> {
                 double d = value.asDouble();
                 if (Double.isNaN(d) || Double.isInfinite(d)) {
-                    return "null";
-                }
-                return Double.toString(d);
-            case STRING:
-                return jsonEscape(value.asString());
-            case BYTES:
-                return jsonEscape(value.toString());
-            case NULL:
-                return "null";
-            case DATE:
-            case TIME:
-            case DATE_TIME:
-            case LOCAL_TIME:
-            case LOCAL_DATE_TIME:
-                return jsonEscape(value.toString());
-            case ANY:
-            default:
-                return jsonEscape(value.toString());
-        }
-    }
-
-    private String formatList(List<String> items) {
-        StringBuilder sb = new StringBuilder("[");
-        for (int i = 0; i < items.size(); i++) {
-            if (i > 0) {
-                sb.append(",");
-            }
-            sb.append(items.get(i));
-        }
-        sb.append("]");
-        return sb.toString();
-    }
-
-    private static String formatMap(Map<String, String> entries) {
-        StringBuilder sb = new StringBuilder("{");
-        boolean first = true;
-        for (Map.Entry<String, String> entry : entries.entrySet()) {
-            if (!first) {
-                sb.append(",");
-            }
-            first = false;
-            sb.append(jsonEscape(entry.getKey()));
-            sb.append(":");
-            sb.append(entry.getValue());
-        }
-        sb.append("}");
-        return sb.toString();
-    }
-
-    private static String formatNode(Node node) {
-        StringBuilder sb = new StringBuilder("{");
-        sb.append("\"elementId\":").append(jsonEscape(node.elementId()));
-        sb.append(",\"labels\":").append(formatLabels(node.labels()));
-        sb.append(",\"properties\":").append(formatProperties(node.asMap(JsonOutputFormatter::formatValueFromValue)));
-        sb.append("}");
-        return sb.toString();
-    }
-
-    private static String formatLabels(Iterable<String> labels) {
-        StringBuilder sb = new StringBuilder("[");
-        boolean first = true;
-        for (String label : labels) {
-            if (!first) {
-                sb.append(",");
-            }
-            first = false;
-            sb.append(jsonEscape(label));
-        }
-        sb.append("]");
-        return sb.toString();
-    }
-
-    private static String formatProperties(Map<String, Object> properties) {
-        StringBuilder sb = new StringBuilder("{");
-        boolean first = true;
-        for (Map.Entry<String, Object> entry : properties.entrySet()) {
-            if (!first) {
-                sb.append(",");
-            }
-            first = false;
-            sb.append(jsonEscape(entry.getKey()));
-            sb.append(":");
-            Object val = entry.getValue();
-            if (val instanceof String s) {
-                sb.append(jsonEscape(s));
-            } else if (val instanceof Boolean b) {
-                sb.append(b.toString());
-            } else if (val instanceof Long l) {
-                sb.append(l.toString());
-            } else if (val instanceof Integer i) {
-                sb.append(i.toString());
-            } else if (val instanceof Double d) {
-                if (Double.isNaN(d) || Double.isInfinite(d)) {
-                    sb.append("null");
+                    gen.writeNull();
                 } else {
-                    sb.append(d.toString());
+                    gen.writeNumber(d);
                 }
-            } else if (val instanceof Float f) {
-                if (Float.isNaN(f) || Float.isInfinite(f)) {
-                    sb.append("null");
-                } else {
-                    sb.append(f.toString());
-                }
-            } else if (val == null) {
-                sb.append("null");
-            } else {
-                sb.append(jsonEscape(val.toString()));
             }
-        }
-        sb.append("}");
-        return sb.toString();
-    }
-
-    private static String formatValueFromValue(Value value) {
-        return formatValueStatic(value);
-    }
-
-    private static String formatValueStatic(Value value) {
-        if (value == null || value.isNull()) {
-            return "null";
-        }
-        TypeRepresentation type = (TypeRepresentation) value.type();
-        switch (type.constructor()) {
-            case LIST:
-                return formatListStatic(value.asList(JsonOutputFormatter::formatValueStatic));
-            case MAP:
-                return formatMapStatic(value.asMap(JsonOutputFormatter::formatValueStatic));
-            case STRING:
-                return jsonEscape(value.asString());
-            case BOOLEAN:
-                return Boolean.toString(value.asBoolean());
-            case INTEGER:
-            case NUMBER:
-                return Long.toString(value.asLong());
-            case FLOAT:
-                double d = value.asDouble();
-                if (Double.isNaN(d) || Double.isInfinite(d)) {
-                    return "null";
-                }
-                return Double.toString(d);
-            case NULL:
-                return "null";
-            default:
-                return jsonEscape(value.toString());
+            case STRING -> gen.writeString(value.asString());
+            case NULL -> gen.writeNull();
+            case DURATION, DATE, TIME, DATE_TIME, LOCAL_TIME, LOCAL_DATE_TIME, BYTES -> gen.writeString(
+                    value.toString());
+            default -> gen.writeString(value.toString());
         }
     }
 
-    private static String formatListStatic(List<String> items) {
-        StringBuilder sb = new StringBuilder("[");
-        for (int i = 0; i < items.size(); i++) {
-            if (i > 0) {
-                sb.append(",");
-            }
-            sb.append(items.get(i));
+    private static void writeNode(JsonGenerator gen, Node node) throws IOException {
+        gen.writeStartObject();
+        gen.writeNumberField("Id", node.id());
+        gen.writeStringField("ElementId", node.elementId());
+        gen.writeArrayFieldStart("Labels");
+        for (String label : node.labels()) {
+            gen.writeString(label);
         }
-        sb.append("]");
-        return sb.toString();
-    }
-
-    private static String formatMapStatic(Map<String, String> entries) {
-        StringBuilder sb = new StringBuilder("{");
-        boolean first = true;
-        for (Map.Entry<String, String> entry : entries.entrySet()) {
-            if (!first) {
-                sb.append(",");
-            }
-            first = false;
-            sb.append(jsonEscape(entry.getKey()));
-            sb.append(":");
-            sb.append(entry.getValue());
+        gen.writeEndArray();
+        gen.writeObjectFieldStart("Props");
+        Map<String, Object> props = node.asMap(JsonOutputFormatter::valueToObject);
+        for (Map.Entry<String, Object> entry : props.entrySet()) {
+            gen.writeFieldName(entry.getKey());
+            gen.writeObject(entry.getValue());
         }
-        sb.append("}");
-        return sb.toString();
+        gen.writeEndObject();
+        gen.writeEndObject();
     }
 
-    private static String formatRelationship(Relationship relationship) {
-        StringBuilder sb = new StringBuilder("{");
-        sb.append("\"elementId\":").append(jsonEscape(relationship.elementId()));
-        sb.append(",\"type\":").append(jsonEscape(relationship.type()));
-        sb.append(",\"startNodeId\":").append(relationship.startNodeId());
-        sb.append(",\"endNodeId\":").append(relationship.endNodeId());
-        sb.append(",\"properties\":").append(formatProperties(relationship.asMap(JsonOutputFormatter::formatValueFromValue)));
-        sb.append("}");
-        return sb.toString();
-    }
-
-    private static String formatPoint(Point point) {
-        StringBuilder sb = new StringBuilder("{");
-        sb.append("\"crs\":\"wgs-84\"");
-        sb.append(",\"srid\":").append(point.srid());
-        sb.append(",\"x\":").append(point.x());
-        sb.append(",\"y\":").append(point.y());
-        double z = point.z();
-        if (!Double.isNaN(z)) {
-            sb.append(",\"z\":").append(z);
+    private static void writeRelationship(JsonGenerator gen, Relationship rel) throws IOException {
+        gen.writeStartObject();
+        gen.writeNumberField("Id", rel.id());
+        gen.writeStringField("ElementId", rel.elementId());
+        gen.writeNumberField("StartId", rel.startNodeId());
+        gen.writeStringField("StartElementId", rel.startNodeElementId());
+        gen.writeNumberField("EndId", rel.endNodeId());
+        gen.writeStringField("EndElementId", rel.endNodeElementId());
+        gen.writeStringField("Type", rel.type());
+        gen.writeObjectFieldStart("Props");
+        Map<String, Object> props = rel.asMap(JsonOutputFormatter::valueToObject);
+        for (Map.Entry<String, Object> entry : props.entrySet()) {
+            gen.writeFieldName(entry.getKey());
+            gen.writeObject(entry.getValue());
         }
-        sb.append("}");
-        return sb.toString();
+        gen.writeEndObject();
+        gen.writeEndObject();
     }
 
-    private static String formatPath(Path path) {
-        List<String> elements = new ArrayList<>();
+    private static void writePath(JsonGenerator gen, Path path) throws IOException {
+        gen.writeStartArray();
         Node lastTraversed = path.start();
         if (lastTraversed != null) {
-            elements.add(formatNode(lastTraversed));
+            writeNode(gen, lastTraversed);
             for (Path.Segment segment : path) {
-                Relationship relationship = segment.relationship();
-                boolean forward = relationship.startNodeId() == lastTraversed.id();
-                String dir = forward ? "->" : "<-";
-                Map<String, Object> relObj = new LinkedHashMap<>();
-                relObj.put("elementId", relationship.elementId());
-                relObj.put("type", relationship.type());
-                relObj.put("startNodeId", relationship.startNodeId());
-                relObj.put("endNodeId", relationship.endNodeId());
-                relObj.put("direction", dir);
-                Map<String, Object> relProps = relationship.asMap(v -> v.isNull() ? null : formatValueStatic(v));
-                relObj.put("properties", relProps);
-                elements.add(formatRelationshipInline(relationship, dir));
-                elements.add(formatNode(segment.end()));
+                Relationship rel = segment.relationship();
+                boolean forward = rel.startNodeId() == lastTraversed.id();
+                writeRelationshipInline(gen, rel, forward ? "->" : "<-");
+                writeNode(gen, segment.end());
                 lastTraversed = segment.end();
             }
         }
-        StringBuilder sb = new StringBuilder("[");
-        for (int i = 0; i < elements.size(); i++) {
-            if (i > 0) {
-                sb.append(",");
-            }
-            sb.append(elements.get(i));
-        }
-        sb.append("]");
-        return sb.toString();
+        gen.writeEndArray();
     }
 
-    private static String formatRelationshipInline(Relationship relationship, String direction) {
-        StringBuilder sb = new StringBuilder("{");
-        sb.append("\"elementId\":").append(jsonEscape(relationship.elementId()));
-        sb.append(",\"type\":").append(jsonEscape(relationship.type()));
-        sb.append(",\"startNodeId\":").append(relationship.startNodeId());
-        sb.append(",\"endNodeId\":").append(relationship.endNodeId());
-        sb.append(",\"direction\":").append(jsonEscape(direction));
-        sb.append(",\"properties\":").append(formatProperties(relationship.asMap(JsonOutputFormatter::formatValueFromValue)));
-        sb.append("}");
-        return sb.toString();
+    private static void writeRelationshipInline(JsonGenerator gen, Relationship rel, String direction)
+            throws IOException {
+        gen.writeStartObject();
+        gen.writeNumberField("Id", rel.id());
+        gen.writeStringField("ElementId", rel.elementId());
+        gen.writeNumberField("StartId", rel.startNodeId());
+        gen.writeStringField("StartElementId", rel.startNodeElementId());
+        gen.writeNumberField("EndId", rel.endNodeId());
+        gen.writeStringField("EndElementId", rel.endNodeElementId());
+        gen.writeStringField("Type", rel.type());
+        gen.writeStringField("direction", direction);
+        gen.writeObjectFieldStart("Props");
+        Map<String, Object> props = rel.asMap(JsonOutputFormatter::valueToObject);
+        for (Map.Entry<String, Object> entry : props.entrySet()) {
+            gen.writeFieldName(entry.getKey());
+            gen.writeObject(entry.getValue());
+        }
+        gen.writeEndObject();
+        gen.writeEndObject();
     }
 
-    static String jsonEscape(String s) {
-        if (s == null) {
-            return "null";
+    private static void writePoint(JsonGenerator gen, Point point) throws IOException {
+        gen.writeStartObject();
+        gen.writeStringField("crs", "wgs-84");
+        gen.writeNumberField("srid", point.srid());
+        gen.writeNumberField("x", point.x());
+        gen.writeNumberField("y", point.y());
+        double z = point.z();
+        if (!Double.isNaN(z)) {
+            gen.writeNumberField("z", z);
         }
-        StringBuilder sb = new StringBuilder(s.length() + 2);
-        sb.append('"');
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\b' -> sb.append("\\b");
-                case '\f' -> sb.append("\\f");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> {
-                    if (c < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) c));
-                    } else {
-                        sb.append(c);
-                    }
-                }
+        gen.writeEndObject();
+    }
+
+    private static Object valueToObject(Value value) {
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        TypeRepresentation type = (TypeRepresentation) value.type();
+        return switch (type.constructor()) {
+            case NODE -> nodeToMap(value.asNode());
+            case RELATIONSHIP -> relationshipToMap(value.asRelationship());
+            case PATH -> pathToList(value.asPath());
+            case POINT -> pointToMap(value.asPoint());
+            case LIST -> value.asList(JsonOutputFormatter::valueToObject);
+            case MAP -> value.asMap(JsonOutputFormatter::valueToObject);
+            case BOOLEAN -> value.asBoolean();
+            case INTEGER, NUMBER -> value.asLong();
+            case FLOAT -> {
+                double d = value.asDouble();
+                yield Double.isNaN(d) || Double.isInfinite(d) ? null : d;
+            }
+            case STRING -> value.asString();
+            case NULL -> null;
+            case DURATION, DATE, TIME, DATE_TIME, LOCAL_TIME, LOCAL_DATE_TIME, BYTES -> value.toString();
+            default -> value.toString();
+        };
+    }
+
+    private static Map<String, Object> nodeToMap(Node node) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("Id", node.id());
+        map.put("ElementId", node.elementId());
+        List<String> labels = new ArrayList<>();
+        node.labels().forEach(labels::add);
+        map.put("Labels", labels);
+        map.put("Props", node.asMap(JsonOutputFormatter::valueToObject));
+        return map;
+    }
+
+    private static Map<String, Object> relationshipToMap(Relationship rel) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("Id", rel.id());
+        map.put("ElementId", rel.elementId());
+        map.put("StartId", rel.startNodeId());
+        map.put("StartElementId", rel.startNodeElementId());
+        map.put("EndId", rel.endNodeId());
+        map.put("EndElementId", rel.endNodeElementId());
+        map.put("Type", rel.type());
+        map.put("Props", rel.asMap(JsonOutputFormatter::valueToObject));
+        return map;
+    }
+
+    private static List<Object> pathToList(Path path) {
+        List<Object> elements = new ArrayList<>();
+        Node lastTraversed = path.start();
+        if (lastTraversed != null) {
+            elements.add(nodeToMap(lastTraversed));
+            for (Path.Segment segment : path) {
+                Relationship rel = segment.relationship();
+                boolean forward = rel.startNodeId() == lastTraversed.id();
+                Map<String, Object> relMap = relationshipToMap(rel);
+                relMap.put("direction", forward ? "->" : "<-");
+                elements.add(relMap);
+                elements.add(nodeToMap(segment.end()));
+                lastTraversed = segment.end();
             }
         }
-        sb.append('"');
-        return sb.toString();
+        return elements;
+    }
+
+    private static Map<String, Object> pointToMap(Point point) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("crs", "wgs-84");
+        map.put("srid", point.srid());
+        map.put("x", point.x());
+        map.put("y", point.y());
+        double z = point.z();
+        if (!Double.isNaN(z)) {
+            map.put("z", z);
+        }
+        return map;
     }
 
     @Override

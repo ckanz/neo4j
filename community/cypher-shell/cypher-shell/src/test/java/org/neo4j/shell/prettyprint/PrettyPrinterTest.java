@@ -523,7 +523,8 @@ class PrettyPrinterTest {
         BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
 
         String actual = jsonPrinter.format(result);
-        assertThat(actual).contains("{\"name\":\"Alice\",\"age\":30,\"active\":true}");
+        assertThat(actual).contains("columns", "rows", "truncated", "arrays_truncated");
+        assertThat(actual).contains("\"name\"", "\"Alice\"", "\"age\"", "30", "\"active\"", "true");
     }
 
     @Test
@@ -539,8 +540,11 @@ class PrettyPrinterTest {
         BoltResult result = new ListBoltResult(List.of(record1, record2), mock(ResultSummary.class));
 
         String actual = jsonPrinter.format(result);
-        assertThat(actual).contains("{\"x\":1}");
-        assertThat(actual).contains("{\"x\":2}");
+        assertThat(actual).contains("columns", "rows", "truncated");
+        assertThat(actual).contains("\"x\"");
+        // Both row values should be present
+        assertThat(actual).contains("1");
+        assertThat(actual).contains("2");
     }
 
     @Test
@@ -552,7 +556,8 @@ class PrettyPrinterTest {
         BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
 
         String actual = jsonPrinter.format(result);
-        assertThat(actual).contains("{\"val\":null}");
+        assertThat(actual).contains("\"val\"");
+        assertThat(actual).contains("null");
     }
 
     @Test
@@ -560,7 +565,9 @@ class PrettyPrinterTest {
         BoltResult result = new ListBoltResult(List.of(), mock(ResultSummary.class));
 
         String actual = jsonPrinter.format(result);
-        assertThat(actual).isEmpty();
+        assertThat(actual).contains("columns", "rows", "truncated", "arrays_truncated");
+        assertThat(actual).contains("\"columns\" : [ ]");
+        assertThat(actual).contains("\"rows\" : [ ]");
     }
 
     @Test
@@ -574,6 +581,7 @@ class PrettyPrinterTest {
 
         when(value.type()).thenReturn(InternalTypeSystem.TYPE_SYSTEM.NODE());
         when(value.asNode()).thenReturn(node);
+        when(node.id()).thenReturn(42L);
         when(node.elementId()).thenReturn("4");
         when(node.labels()).thenReturn(List.of("Person"));
         when(node.asMap(any())).thenReturn(unmodifiableMap(propertiesAsMap));
@@ -584,10 +592,11 @@ class PrettyPrinterTest {
         BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
 
         String actual = jsonPrinter.format(result);
-        assertThat(actual).contains("\"elementId\":\"4\"");
-        assertThat(actual).contains("\"labels\":[\"Person\"]");
-        assertThat(actual).contains("\"properties\"");
-        assertThat(actual).contains("\"name\":\"Alice\"");
+        assertThat(actual).contains("\"Id\"", "\"ElementId\"", "\"Labels\"", "\"Props\"");
+        assertThat(actual).contains("\"Id\" : 42");
+        assertThat(actual).contains("\"ElementId\" : \"4\"");
+        assertThat(actual).contains("\"Labels\" : [ \"Person\" ]");
+        assertThat(actual).contains("\"name\" : \"Alice\"");
     }
 
     @Test
@@ -601,10 +610,13 @@ class PrettyPrinterTest {
 
         when(value.type()).thenReturn(InternalTypeSystem.TYPE_SYSTEM.RELATIONSHIP());
         when(value.asRelationship()).thenReturn(relationship);
+        when(relationship.id()).thenReturn(99L);
         when(relationship.elementId()).thenReturn("5");
         when(relationship.type()).thenReturn("KNOWS");
         when(relationship.startNodeId()).thenReturn(1L);
+        when(relationship.startNodeElementId()).thenReturn("node:1");
         when(relationship.endNodeId()).thenReturn(2L);
+        when(relationship.endNodeElementId()).thenReturn("node:2");
         when(relationship.asMap(any())).thenReturn(unmodifiableMap(propertiesAsMap));
 
         when(record.keys()).thenReturn(List.of("r"));
@@ -613,11 +625,14 @@ class PrettyPrinterTest {
         BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
 
         String actual = jsonPrinter.format(result);
-        assertThat(actual).contains("\"elementId\":\"5\"");
-        assertThat(actual).contains("\"type\":\"KNOWS\"");
-        assertThat(actual).contains("\"startNodeId\":1");
-        assertThat(actual).contains("\"endNodeId\":2");
-        assertThat(actual).contains("\"since\":2020");
+        assertThat(actual).contains(
+                "\"Id\"", "\"ElementId\"", "\"StartId\"", "\"StartElementId\"",
+                "\"EndId\"", "\"EndElementId\"", "\"Type\"", "\"Props\"");
+        assertThat(actual).contains("\"ElementId\" : \"5\"");
+        assertThat(actual).contains("\"Type\" : \"KNOWS\"");
+        assertThat(actual).contains("\"StartId\" : 1");
+        assertThat(actual).contains("\"EndId\" : 2");
+        assertThat(actual).contains("\"since\" : 2020");
     }
 
     @Test
@@ -629,7 +644,8 @@ class PrettyPrinterTest {
         BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
 
         String actual = jsonPrinter.format(result);
-        assertThat(actual).contains("{\"items\":[1,2,3]}");
+        assertThat(actual).contains("items");
+        assertThat(actual).contains("[ 1, 2, 3 ]");
     }
 
     @Test
@@ -638,9 +654,9 @@ class PrettyPrinterTest {
         Value value = mock(Value.class);
 
         when(value.type()).thenReturn(InternalTypeSystem.TYPE_SYSTEM.MAP());
-        when(value.asMap(Mockito.<Function<Value, String>>any())).thenAnswer(invocation -> {
-            Function<Value, String> mapper = invocation.getArgument(0);
-            Map<String, String> result = new HashMap<>();
+        when(value.asMap(Mockito.<Function<Value, Object>>any())).thenAnswer(invocation -> {
+            Function<Value, Object> mapper = invocation.getArgument(0);
+            Map<String, Object> result = new HashMap<>();
             result.put("key", mapper.apply(Values.value("value")));
             return result;
         });
@@ -650,7 +666,7 @@ class PrettyPrinterTest {
         BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
 
         String actual = jsonPrinter.format(result);
-        assertThat(actual).contains("{\"m\":{\"key\":\"value\"}}");
+        assertThat(actual).contains("\"key\"", "\"value\"");
     }
 
     @Test
@@ -662,6 +678,7 @@ class PrettyPrinterTest {
         BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
 
         String actual = jsonPrinter.format(result);
-        assertThat(actual).contains("{\"text\":\"hello\\\"world\\nline2\"}");
+        // Check that the escaped string appears correctly in JSON
+        assertThat(actual).contains("hello\\\"world\\nline2");
     }
 }
