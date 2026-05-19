@@ -52,6 +52,7 @@ import org.neo4j.shell.state.ListBoltResult;
 class PrettyPrinterTest {
     private final PrettyPrinter plainPrinter = new PrettyPrinter(new PrettyConfig(Format.PLAIN, false, 100, false));
     private final PrettyPrinter verbosePrinter = new PrettyPrinter(new PrettyConfig(Format.VERBOSE, true, 100, false));
+    private final PrettyPrinter jsonPrinter = new PrettyPrinter(new PrettyConfig(Format.JSON, false, 100, false));
 
     @Test
     void returnStatisticsForEmptyRecords() {
@@ -510,5 +511,157 @@ class PrettyPrinterTest {
                 .isEqualTo("path" + NEWLINE + "(:start)-[:RELATIONSHIP_TYPE]->"
                         + "(:second)<-[:RELATIONSHIP_TYPE]-(:third)-[:RELATIONSHIP_TYPE]->(:end)"
                         + NEWLINE);
+    }
+
+    @Test
+    void jsonOutputSimplePrimitives() {
+        Record record = mock(Record.class);
+        when(record.keys()).thenReturn(List.of("name", "age", "active"));
+        when(record.values()).thenReturn(List.of(
+                Values.value("Alice"), Values.value(30), Values.value(true)));
+
+        BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
+
+        String actual = jsonPrinter.format(result);
+        assertThat(actual).contains("{\"name\":\"Alice\",\"age\":30,\"active\":true}");
+    }
+
+    @Test
+    void jsonOutputMultipleRows() {
+        Record record1 = mock(Record.class);
+        when(record1.keys()).thenReturn(List.of("x"));
+        when(record1.values()).thenReturn(List.of(Values.value(1)));
+
+        Record record2 = mock(Record.class);
+        when(record2.keys()).thenReturn(List.of("x"));
+        when(record2.values()).thenReturn(List.of(Values.value(2)));
+
+        BoltResult result = new ListBoltResult(List.of(record1, record2), mock(ResultSummary.class));
+
+        String actual = jsonPrinter.format(result);
+        assertThat(actual).contains("{\"x\":1}");
+        assertThat(actual).contains("{\"x\":2}");
+    }
+
+    @Test
+    void jsonOutputNullValue() {
+        Record record = mock(Record.class);
+        when(record.keys()).thenReturn(List.of("val"));
+        when(record.values()).thenReturn(List.of(Values.NULL));
+
+        BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
+
+        String actual = jsonPrinter.format(result);
+        assertThat(actual).contains("{\"val\":null}");
+    }
+
+    @Test
+    void jsonOutputEmptyResult() {
+        BoltResult result = new ListBoltResult(List.of(), mock(ResultSummary.class));
+
+        String actual = jsonPrinter.format(result);
+        assertThat(actual).isEmpty();
+    }
+
+    @Test
+    void jsonOutputNode() {
+        Record record = mock(Record.class);
+        Value value = mock(Value.class);
+
+        Node node = mock(Node.class);
+        HashMap<String, Object> propertiesAsMap = new HashMap<>();
+        propertiesAsMap.put("name", "Alice");
+
+        when(value.type()).thenReturn(InternalTypeSystem.TYPE_SYSTEM.NODE());
+        when(value.asNode()).thenReturn(node);
+        when(node.elementId()).thenReturn("4");
+        when(node.labels()).thenReturn(List.of("Person"));
+        when(node.asMap(any())).thenReturn(unmodifiableMap(propertiesAsMap));
+
+        when(record.keys()).thenReturn(List.of("n"));
+        when(record.values()).thenReturn(List.of(value));
+
+        BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
+
+        String actual = jsonPrinter.format(result);
+        assertThat(actual).contains("\"elementId\":\"4\"");
+        assertThat(actual).contains("\"labels\":[\"Person\"]");
+        assertThat(actual).contains("\"properties\"");
+        assertThat(actual).contains("\"name\":\"Alice\"");
+    }
+
+    @Test
+    void jsonOutputRelationship() {
+        Record record = mock(Record.class);
+        Value value = mock(Value.class);
+
+        Relationship relationship = mock(Relationship.class);
+        HashMap<String, Object> propertiesAsMap = new HashMap<>();
+        propertiesAsMap.put("since", 2020);
+
+        when(value.type()).thenReturn(InternalTypeSystem.TYPE_SYSTEM.RELATIONSHIP());
+        when(value.asRelationship()).thenReturn(relationship);
+        when(relationship.elementId()).thenReturn("5");
+        when(relationship.type()).thenReturn("KNOWS");
+        when(relationship.startNodeId()).thenReturn(1L);
+        when(relationship.endNodeId()).thenReturn(2L);
+        when(relationship.asMap(any())).thenReturn(unmodifiableMap(propertiesAsMap));
+
+        when(record.keys()).thenReturn(List.of("r"));
+        when(record.values()).thenReturn(List.of(value));
+
+        BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
+
+        String actual = jsonPrinter.format(result);
+        assertThat(actual).contains("\"elementId\":\"5\"");
+        assertThat(actual).contains("\"type\":\"KNOWS\"");
+        assertThat(actual).contains("\"startNodeId\":1");
+        assertThat(actual).contains("\"endNodeId\":2");
+        assertThat(actual).contains("\"since\":2020");
+    }
+
+    @Test
+    void jsonOutputList() {
+        Record record = mock(Record.class);
+        when(record.keys()).thenReturn(List.of("items"));
+        when(record.values()).thenReturn(List.of(Values.value(1, 2, 3)));
+
+        BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
+
+        String actual = jsonPrinter.format(result);
+        assertThat(actual).contains("{\"items\":[1,2,3]}");
+    }
+
+    @Test
+    void jsonOutputMap() {
+        Record record = mock(Record.class);
+        Value value = mock(Value.class);
+
+        when(value.type()).thenReturn(InternalTypeSystem.TYPE_SYSTEM.MAP());
+        when(value.asMap(Mockito.<Function<Value, String>>any())).thenAnswer(invocation -> {
+            Function<Value, String> mapper = invocation.getArgument(0);
+            Map<String, String> result = new HashMap<>();
+            result.put("key", mapper.apply(Values.value("value")));
+            return result;
+        });
+        when(record.keys()).thenReturn(List.of("m"));
+        when(record.values()).thenReturn(List.of(value));
+
+        BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
+
+        String actual = jsonPrinter.format(result);
+        assertThat(actual).contains("{\"m\":{\"key\":\"value\"}}");
+    }
+
+    @Test
+    void jsonOutputStringEscaping() {
+        Record record = mock(Record.class);
+        when(record.keys()).thenReturn(List.of("text"));
+        when(record.values()).thenReturn(List.of(Values.value("hello\"world\nline2")));
+
+        BoltResult result = new ListBoltResult(List.of(record), mock(ResultSummary.class));
+
+        String actual = jsonPrinter.format(result);
+        assertThat(actual).contains("{\"text\":\"hello\\\"world\\nline2\"}");
     }
 }

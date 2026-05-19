@@ -339,11 +339,13 @@ public class CliArgHelper {
                                 Desired output format. Displays the results in tabular format if you use the shell interactively \
                                 and with minimal formatting if you use it for scripting.
                                 `verbose` displays results in tabular format and prints statistics.
-                                `plain` displays data with minimal formatting.""")
+                                `plain` displays data with minimal formatting.
+                                `json` displays data as JSON Lines.""")
                 .choices(new CollectionArgumentChoice<>(
                         Format.AUTO.name().toLowerCase(Locale.ROOT),
                         Format.VERBOSE.name().toLowerCase(Locale.ROOT),
-                        Format.PLAIN.name().toLowerCase(Locale.ROOT)))
+                        Format.PLAIN.name().toLowerCase(Locale.ROOT),
+                        Format.JSON.name().toLowerCase(Locale.ROOT)))
                 .setDefault(Format.AUTO.name().toLowerCase(Locale.ROOT));
 
         parser.addArgument("-P", "--param")

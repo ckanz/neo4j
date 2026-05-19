@@ -100,6 +100,8 @@ public class PrettyPrinter {
     private static OutputFormatter selectFormatter(PrettyConfig prettyConfig) {
         if (prettyConfig.format() == Format.VERBOSE) {
             return new TableOutputFormatter(prettyConfig.wrap(), prettyConfig.numSampleRows());
+        } else if (prettyConfig.format() == Format.JSON) {
+            return new JsonOutputFormatter();
         } else {
             return new SimpleOutputFormatter();
         }

@@ -550,7 +550,7 @@ class CliArgHelperTest extends LocaleDependentTestBase {
                 """
 usage: cypher-shell [-h] [-a ADDRESS] [-u USERNAME] [--impersonate IMPERSONATE] [-p PASSWORD]
                     [--encryption {true,false,default}] [-d DATABASE] [--access-mode {read,write}]
-                    [--enable-autocompletions] [--format {auto,verbose,plain}] [-P PARAM]
+                    [--enable-autocompletions] [--format {auto,verbose,plain,json}] [-P PARAM]
                     [--non-interactive] [--sample-rows SAMPLE-ROWS] [--wrap {true,false}] [-v]
                     [--driver-version] [-f FILE] [--change-password] [--log [LOG-FILE]]
                     [--history HISTORY-BEHAVIOUR] [--notifications] [--idle-timeout IDLE-TIMEOUT]
@@ -575,12 +575,13 @@ named arguments:
   --enable-autocompletions
                          Whether to enable Cypher  autocompletions  inside  the CLI. Completions can
                          only be enabled for neo4j 5 and later. (default: false)
-  --format {auto,verbose,plain}
+  --format {auto,verbose,plain,json}
                          Desired output format. Displays the  results  in  tabular format if you use
                          the shell interactively and  with  minimal  formatting  if  you  use it for
                          scripting.
                          `verbose` displays results in tabular format and prints statistics.
-                         `plain` displays data with minimal formatting. (default: auto)
+                         `plain` displays data with minimal formatting.
+                         `json` displays data as JSON Lines. (default: auto)
   -P PARAM, --param PARAM
                          Add a parameter to this session.  Example:  `-P  {a:  1}`  or `-P {a: 1, b:
                          duration({seconds: 1})}`. This argument  can  be  specified multiple times.
